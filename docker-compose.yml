@@ -1,210 +1,67 @@
+name: rate-limiter-gateway-v2
+
+# Client -> nginx -> gateway-1 / gateway-2 -> upstream
+#                       \__ Redis (live counters)  \__ Postgres (clients + limits)
+# Postgres and Redis are also published on 55432 / 56379 so the integration tests can reach them.
+
+x-gateway: &gateway
+  build: .
+  environment:
+    PORT: 3000
+    DATABASE_URL: postgres://ratelimiter:ratelimiter@postgres:5432/ratelimiter
+    REDIS_URL: redis://redis:6379
+  depends_on:
+    postgres:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+
 services:
   postgres:
     image: postgres:16-alpine
     environment:
-      POSTGRES_USER: gateway
-      POSTGRES_PASSWORD: gateway
-      POSTGRES_DB: gateway
+      POSTGRES_USER: ratelimiter
+      POSTGRES_PASSWORD: ratelimiter
+      POSTGRES_DB: ratelimiter
     ports:
-      - "5432:5432"
+      - "55432:5432"
+    volumes:
+      - ./db/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+      - ./db/seed.sql:/docker-entrypoint-initdb.d/02-seed.sql:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U gateway -d gateway"]
+      test: ["CMD-SHELL", "pg_isready -U ratelimiter"]
       interval: 3s
       timeout: 3s
       retries: 20
-    volumes:
-      - pgdata:/var/lib/postgresql/data
 
   redis:
     image: redis:7-alpine
-    command: ["redis-server", "--appendonly", "yes"]
     ports:
-      - "6379:6379"
+      - "56379:6379"
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 3s
       timeout: 3s
       retries: 20
 
-  migrate:
+  upstream:
     build: .
-    command: ["node", "dist/db/migrate.js"]
-    environment:
-      DATABASE_URL: postgres://gateway:gateway@postgres:5432/gateway
-      REDIS_URL: redis://redis:6379
-      ADMIN_API_KEY: dev-admin-key-change-me
-      API_KEY_PEPPER: dev-pepper-change-me
-    depends_on:
-      postgres:
-        condition: service_healthy
-
-  seed:
-    build: .
-    command: ["node", "dist/db/seed.js"]
-    environment:
-      DATABASE_URL: postgres://gateway:gateway@postgres:5432/gateway
-      REDIS_URL: redis://redis:6379
-      ADMIN_API_KEY: dev-admin-key-change-me
-      API_KEY_PEPPER: dev-pepper-change-me
-      UPSTREAM_HEALTHY_URL: http://upstream-ok:4000
-      UPSTREAM_FLAKY_URL: http://upstream-flaky:4000
-      SEED_OUTPUT_PATH: /output/seed-secrets.json
-      DEMO_ACME_KEY: gwk_acmelocal_local_demo_key_not_secret
-      DEMO_GLOBEX_KEY: gwk_globexlocal_local_demo_key_not_secret
-    depends_on:
-      migrate:
-        condition: service_completed_successfully
-    volumes:
-      - ./.local:/output
-
-  upstream-ok:
-    build: .
-    command: ["node", "dist/upstream/server.js"]
+    command: ["node", "dist/upstream/mockServer.js"]
     environment:
       PORT: 4000
-      UPSTREAM_MODE: ok
-
-  upstream-flaky:
-    build: .
-    command: ["node", "dist/upstream/server.js"]
-    environment:
-      PORT: 4000
-      UPSTREAM_MODE: flaky
-      UPSTREAM_ERROR_RATE: "0.75"
-
-  upstream-slow:
-    build: .
-    command: ["node", "dist/upstream/server.js"]
-    environment:
-      PORT: 4000
-      UPSTREAM_MODE: slow
-      UPSTREAM_DELAY_MS: "2500"
-
-  upstream-lab:
-    build: .
-    command: ["node", "dist/upstream/server.js"]
-    environment:
-      PORT: 4000
-      UPSTREAM_MODE: lab
 
   gateway-1:
-    build: .
-    ports:
-      - "3000:3000"
-    environment:
-      PORT: 3000
-      INSTANCE_ID: gateway-1
-      DATABASE_URL: postgres://gateway:gateway@postgres:5432/gateway
-      REDIS_URL: redis://redis:6379
-      ADMIN_API_KEY: dev-admin-key-change-me
-      API_KEY_PEPPER: dev-pepper-change-me
-      POLICY_CACHE_TTL_MS: 5000
-      API_KEY_CACHE_TTL_MS: 5000
-      REDIS_COMMAND_TIMEOUT_MS: 200
-      LOG_LEVEL: info
-      DEMO_SANDBOX_ENABLED: "true"
-      DEMO_LAB_UPSTREAM_URL: http://upstream-lab:4000
-      DEMO_PEER_URLS: http://gateway-1:3000,http://gateway-2:3000
-      DEMO_PUBLIC_ACME_KEY: gwk_acmelocal_local_demo_key_not_secret
-      DEMO_PUBLIC_GLOBEX_KEY: gwk_globexlocal_local_demo_key_not_secret
-    depends_on:
-      redis:
-        condition: service_healthy
-      seed:
-        condition: service_completed_successfully
-      upstream-ok:
-        condition: service_started
-      upstream-flaky:
-        condition: service_started
-      upstream-lab:
-        condition: service_started
-    healthcheck:
-      test:
-        [
-          "CMD",
-          "node",
-          "-e",
-          "fetch('http://127.0.0.1:3000/health/live').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
-        ]
-      interval: 5s
-      timeout: 3s
-      retries: 10
+    <<: *gateway
 
   gateway-2:
-    build: .
-    ports:
-      - "3002:3000"
-    environment:
-      PORT: 3000
-      INSTANCE_ID: gateway-2
-      DATABASE_URL: postgres://gateway:gateway@postgres:5432/gateway
-      REDIS_URL: redis://redis:6379
-      ADMIN_API_KEY: dev-admin-key-change-me
-      API_KEY_PEPPER: dev-pepper-change-me
-      POLICY_CACHE_TTL_MS: 5000
-      API_KEY_CACHE_TTL_MS: 5000
-      REDIS_COMMAND_TIMEOUT_MS: 200
-      LOG_LEVEL: info
-      DEMO_SANDBOX_ENABLED: "true"
-      DEMO_LAB_UPSTREAM_URL: http://upstream-lab:4000
-      DEMO_PEER_URLS: http://gateway-1:3000,http://gateway-2:3000
-      DEMO_PUBLIC_ACME_KEY: gwk_acmelocal_local_demo_key_not_secret
-      DEMO_PUBLIC_GLOBEX_KEY: gwk_globexlocal_local_demo_key_not_secret
-    depends_on:
-      redis:
-        condition: service_healthy
-      seed:
-        condition: service_completed_successfully
-      upstream-lab:
-        condition: service_started
-    healthcheck:
-      test:
-        [
-          "CMD",
-          "node",
-          "-e",
-          "fetch('http://127.0.0.1:3000/health/live').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
-        ]
-      interval: 5s
-      timeout: 3s
-      retries: 10
+    <<: *gateway
 
   nginx:
-    build:
-      context: .
-      dockerfile: nginx/Dockerfile
+    image: nginx:1.27-alpine
     ports:
-      - "8080:8080"
-    depends_on:
-      gateway-1:
-        condition: service_healthy
-      gateway-2:
-        condition: service_healthy
-
-  prometheus:
-    image: prom/prometheus:v2.55.1
-    ports:
-      - "9090:9090"
+      - "8080:80"
     volumes:
-      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
     depends_on:
       - gateway-1
       - gateway-2
-
-  grafana:
-    image: grafana/grafana:11.3.0
-    ports:
-      - "3001:3000"
-    environment:
-      GF_SECURITY_ADMIN_USER: admin
-      GF_SECURITY_ADMIN_PASSWORD: admin
-      GF_AUTH_ANONYMOUS_ENABLED: "true"
-      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
-    volumes:
-      - ./grafana/provisioning:/etc/grafana/provisioning:ro
-      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
-    depends_on:
-      - prometheus
-
-volumes:
-  pgdata:

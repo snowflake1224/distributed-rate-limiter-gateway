@@ -1,84 +1,76 @@
-import { randomUUID } from "node:crypto";
-import request from "supertest";
+import { createHash, randomUUID } from "node:crypto";
+import type { AddressInfo } from "node:net";
+import type { Server } from "node:http";
 import { createApp } from "../../src/app.js";
-import { generateApiKey } from "../../src/auth/apiKeys.js";
-import { insertApiKey } from "../../src/db/repositories/apiKeys.js";
-import { createPolicy } from "../../src/db/repositories/policies.js";
-import { createRoute } from "../../src/db/repositories/routes.js";
-import { createTenant } from "../../src/db/repositories/tenants.js";
-import { createUpstream } from "../../src/db/repositories/upstreams.js";
-import { migrate } from "../../src/db/migrate.js";
-import { connectRedis } from "../../src/redis/client.js";
+import { createLookup, createPool } from "../../src/db.js";
+import { Forwarder } from "../../src/proxy/forwarder.js";
+import { FixedWindowStrategy } from "../../src/ratelimit/fixedWindow.js";
+import { TokenBucketStrategy } from "../../src/ratelimit/tokenBucket.js";
+import { RedisPool } from "../../src/redis/pool.js";
+import type { Policy } from "../../src/types.js";
 
-export const adminKey = process.env.ADMIN_API_KEY ?? "dev-admin-key-change-me";
+// Start Postgres and Redis first: docker compose up -d postgres redis
+export const DATABASE_URL =
+  process.env.TEST_DATABASE_URL ?? "postgres://ratelimiter:ratelimiter@localhost:55432/ratelimiter";
+export const REDIS_URL = process.env.TEST_REDIS_URL ?? "redis://localhost:56379";
 
-export async function bootIntegration(): Promise<void> {
-  await migrate();
-  await connectRedis();
+export const db = createPool(DATABASE_URL);
+
+export function listen(server: Server): Promise<number> {
+  return new Promise((resolve) => server.listen(0, () => resolve((server.address() as AddressInfo).port)));
 }
 
-export function app() {
-  return createApp();
+export function close(server: Server): Promise<void> {
+  return new Promise((resolve) => server.close(() => resolve()));
 }
 
-export async function provisionTenant(input?: {
-  algorithm?: "token_bucket" | "sliding_window";
-  dimensions?: Array<"tenant" | "api_key" | "route" | "ip" | "custom">;
-  limitCount?: number;
-  burstCapacity?: number;
-  refillRatePerSec?: number;
-  windowMs?: number;
-  failMode?: "fail_closed" | "fail_open";
-  pathPattern?: string;
-  upstreamUrl?: string;
-  cbFailureThreshold?: number;
-}) {
-  const tenant = await createTenant({
-    slug: `t-${randomUUID().slice(0, 8)}`,
-    name: "Integration Tenant"
-  });
-  const generated = generateApiKey();
-  const apiKey = await insertApiKey({
-    tenantId: tenant.id,
-    name: "itest",
-    keyPrefix: generated.prefix,
-    keyHash: generated.hash
-  });
-  const policy = await createPolicy({
-    tenantId: tenant.id,
-    name: "itest-policy",
-    algorithm: input?.algorithm ?? "token_bucket",
-    limitCount: input?.limitCount ?? 5,
-    windowMs: input?.windowMs ?? 2000,
-    refillRatePerSec: input?.refillRatePerSec ?? 1,
-    burstCapacity: input?.burstCapacity ?? 5,
-    dimensions: input?.dimensions ?? ["tenant", "api_key", "route"],
-    failMode: input?.failMode ?? "fail_closed"
-  });
-  const upstream = await createUpstream({
-    tenantId: tenant.id,
-    name: "itest-up",
-    baseUrl: input?.upstreamUrl ?? process.env.UPSTREAM_HEALTHY_URL ?? "http://127.0.0.1:3999",
-    timeoutMs: 500,
-    cbFailureThreshold: input?.cbFailureThreshold ?? 2,
-    cbRecoveryMs: 200,
-    cbHalfOpenMaxProbes: 1
-  });
-  const route = await createRoute({
-    tenantId: tenant.id,
-    name: "itest-route",
-    pathPattern: input?.pathPattern ?? "/api/demo",
-    method: "*",
-    policyId: policy.id,
-    upstreamId: upstream.id
-  });
-  return { tenant, apiKey, plaintext: generated.plaintext, policy, upstream, route };
-}
-
-export function admin(agent: request.SuperTest<request.Test> | ReturnType<typeof request>) {
+export function makePolicy(overrides: Partial<Policy> = {}): Policy {
   return {
-    get: (url: string) => request(app()).get(url).set("x-admin-key", adminKey),
-    post: (url: string, body: unknown) =>
-      request(app()).post(url).set("x-admin-key", adminKey).send(body)
+    algorithm: "token_bucket",
+    limitCount: 10,
+    windowMs: 5000,
+    refillPerSec: 0.1, // slow enough that refill never matters inside one test
+    failMode: "fail_closed",
+    upstreamUrl: "http://127.0.0.1:1",
+    ...overrides
+  };
+}
+
+/** Creates a fresh client in Postgres and returns its API key. */
+export async function createTenant(policy: Policy): Promise<{ apiKey: string; tenantId: string }> {
+  const apiKey = `test-key-${randomUUID()}`;
+  const { rows } = await db.query("INSERT INTO tenants (name) VALUES ($1) RETURNING id", [`t-${randomUUID()}`]);
+  const tenantId: string = rows[0].id;
+  await db.query("INSERT INTO api_keys (key_hash, tenant_id) VALUES ($1, $2)", [
+    createHash("sha256").update(apiKey).digest("hex"),
+    tenantId
+  ]);
+  await db.query(
+    `INSERT INTO policies (tenant_id, algorithm, limit_count, window_ms, refill_per_sec, fail_mode, upstream_url)
+     VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+    [tenantId, policy.algorithm, policy.limitCount, policy.windowMs, policy.refillPerSec, policy.failMode, policy.upstreamUrl]
+  );
+  return { apiKey, tenantId };
+}
+
+/** One gateway instance with its own Redis connections, as if it were a separate server. */
+export async function startGateway(redisUrl = REDIS_URL, forwarder = new Forwarder()) {
+  const redis = new RedisPool(redisUrl, 4);
+  if (redisUrl === REDIS_URL) await redis.waitReady();
+  const app = createApp({
+    lookup: createLookup(db),
+    strategies: { token_bucket: new TokenBucketStrategy(redis), fixed_window: new FixedWindowStrategy(redis) },
+    forwarder,
+    policyCacheTtlMs: 5000
+  });
+  const server = app.listen(0);
+  await new Promise((resolve) => server.once("listening", resolve));
+  const port = (server.address() as AddressInfo).port;
+  return {
+    url: `http://127.0.0.1:${port}`,
+    stop: async () => {
+      await close(server);
+      await redis.close();
+    }
   };
 }

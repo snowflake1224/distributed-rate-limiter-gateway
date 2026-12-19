@@ -1,69 +1,95 @@
 # Distributed Rate Limiter & API Gateway
 
-**Two stateless gateway instances, one atomic Redis limit.** Nginx (`least_conn`) spreads traffic across two identical Node.js processes. Both share one counter in Redis via atomic Lua scripts (`token_bucket.lua` and `sliding_window.lua` using Redis `TIME`), so a 50-way race across both instances admits exactly `capacity` requests. When Redis cannot decide within `200 ms`, the gateway fails closed with `503` by default.
+A small API gateway that gives each client a request limit, and keeps that limit correct when
+several gateway servers run side by side.
 
-![Distributed Rate Limiter & API Gateway Architecture](docs/diagrams/architecture.svg)
+**The problem:** if each server counts requests by itself, running two servers silently gives every
+client twice its allowed quota. Here the count lives in Redis, shared by all gateways, so adding a
+server adds capacity but not quota.
 
-> **Colour key:** blue = client or entry point · violet = service or compute · green = database · orange = cache, queue or stream · red = security, policy or failure · cyan = observability · pink dashed = external or third-party · amber = data. Solid arrows are synchronous calls, dashed arrows are async or telemetry, and the numbers follow the main data flow.
+> This is the simplified version of the project. The earlier version (Redis Lua scripts, sliding
+> window, route/policy admin API, React lab, Prometheus/Grafana) is kept on the
+> `resume-claims-v1` branch and the `resume-submitted-*` tags.
 
-**Data flow**
+## How a request flows
 
-1. The client sends a request with `X-API-Key` (and optionally `x-user-id`).
-2. Nginx (`least_conn`, blocks `/admin` and `/metrics`) forwards it to one of two stateless gateways.
-3. On a cache miss the gateway reads tenants, keys, policies and routes from PostgreSQL (cached for 5 s in `TtlLruCache`); sandbox provisioning uses `pg_advisory_xact_lock`.
-4. The gateway runs an atomic Redis Lua script (`EVALSHA`, Redis `TIME`); on timeout or error it fails closed with `503` by default.
-5. Allowed requests are proxied to the upstream through a per-instance circuit breaker (`closed`, `open`, `half_open`).
-
-Prometheus scrapes `/metrics` on each gateway (dashed); Grafana reads from Prometheus.
-
-
-## Key Engineering Highlights
-
-- **Atomic Shared State:** Single-RTT Lua `EVALSHA` scripts compute refills or prune ZSET timestamps under Redis's single clock (`TIME`), eliminating check-then-act races between instances.
-- **Burst vs. Sliding Window:** Switch any policy between `token_bucket` (`O(1)` memory, continuous refill) and `sliding_window` (`O(limit)` ZSET, strict rolling count with zero boundary burst).
-- **Split Control vs. Data Plane:** PostgreSQL stores tenants, hashed API keys (`SHA-256` + timing-safe verify), policies, routes, and upstreams (cached per instance for `5 s` in `TtlLruCache`); Redis holds ephemeral counters only.
-- **Per-Instance Circuit Breakers & Gateway Lab:** Protects failing upstreams (`closed -> open -> half_open`) and ships an interactive Gateway Lab at **http://localhost:8080/** (with `/demo/` redirecting to `/`) backed by isolated 30-minute sandboxes (`pg_advisory_xact_lock`).
-
-![Gateway Lab: results of a 100-request race against two gateway instances](docs/images/lab-results.png)
-
-## Quick Start
-
-Requires Docker with Compose v2.
-
-```bash
-docker compose up --build
+```
+Client -> Nginx -> gateway-1 or gateway-2 -> upstream service
+                        |        |
+                  Postgres      Redis
+             (clients + limits)  (live counters)
 ```
 
-Open **http://localhost:8080/** (`http://localhost:8080/demo/` also redirects to `/`) and run:
+1. **Auth** - the `X-API-Key` header is hashed (SHA-256) and looked up in Postgres. The result is
+   cached in memory for 5 seconds, so Postgres is not hit on every request.
+2. **Rate limit** - the client's algorithm asks Redis for a yes or no. No means `429` with
+   `Retry-After`.
+3. **Proxy** - the request is forwarded to the client's upstream, behind a circuit breaker.
 
-1. **Two instances, one limit:** 100 requests (50 concurrent) sent directly to `gateway-1` and `gateway-2` — exactly `capacity` pass.
-2. **Sliding window vs. token bucket:** Compare half-window recovery after consuming the full burst.
-3. **Circuit breaker lifecycle:** Upstream fails its first 6 requests; each instance opens independently and recovers after the cooldown window.
+Gateways keep no counters themselves, so you can run any number of them.
 
-Direct CLI test against both instances (using the seeded local key in `.local/seed-secrets.json`):
+## The interesting part: no lost updates
+
+Both algorithms live behind one interface (`RateLimitStrategy`).
+
+| Algorithm | How it stays correct with 2+ gateways |
+|---|---|
+| **Fixed window** (`src/ratelimit/fixedWindow.ts`) | Redis `INCR` is atomic. Two gateways incrementing at the same moment get different numbers back. `PEXPIRE ... NX` sets the window expiry in the same `MULTI/EXEC`. |
+| **Token bucket** (`src/ratelimit/tokenBucket.ts`) | Read, calculate, write is three steps, so it needs protection at two levels (below). |
+
+Token bucket protection:
+1. **Inside one gateway:** `KeyMutex` makes requests for the same client queue up. Node serves many
+   requests at once on one thread, and without this they would all read the same token count.
+2. **Across gateways:** Redis `WATCH` + `MULTI/EXEC` is optimistic locking. If another gateway changes
+   the bucket after we read it, Redis rejects our write and we read again. Each transaction borrows
+   its own connection from `RedisPool`, because WATCH state belongs to a connection.
+
+Time comes from Redis (`TIME`), so all gateways agree on the clock.
+
+## Other behaviour
+
+- **Redis down:** a client with `fail_closed` (default) gets `503`. `fail_open` lets traffic through.
+- **Circuit breaker** (`src/breaker/circuitBreaker.ts`): after 5 consecutive upstream failures it
+  stops calling the upstream (`503`), waits 10 s, then lets one trial request through.
+- **Upstream down / slow:** `502` / `504` (3 s timeout).
+
+## Run it
 
 ```bash
-curl -i http://localhost:3000/api/orders -H "X-API-Key: gwk_acmelocal_local_demo_key_not_secret"
-curl -i http://localhost:3002/api/orders -H "X-API-Key: gwk_acmelocal_local_demo_key_not_secret"
+docker compose up -d --build          # nginx on :8080, 2 gateways, Postgres, Redis, mock upstream
+
+curl -H "X-API-Key: demo-bucket-key" http://localhost:8080/echo     # token bucket: 10 burst, 5/s
+curl -H "X-API-Key: demo-window-key" http://localhost:8080/echo     # fixed window: 20 per 10 s
 ```
 
-## Verified Metrics & Tests
+Fire many requests at once and you will see `429`s once the limit is used up, no matter which
+gateway Nginx picks.
 
-- **Automated Tests:** **77 tests** (`39` backend unit, `21` live Postgres+Redis integration tests across two instances, `17` frontend unit tests).
-- **k6 Laptop Baseline (`2026-08-19`):** On `/api/orders` (`burst 20`, `refill 10/s`), throughput scaled from **~80 req/s** (`:3000`) to **~152–157 req/s** across both instances (`:8080`) while keeping the allowed quota invariant (excess rejected with `429`).
+## Tests
 
 ```bash
-npm install && npm test
-cd frontend && npm install && npm test && npm run build
+docker compose up -d postgres redis   # integration tests need these (ports 55432 / 56379)
+npm install
+npm test                              # 11 unit + 19 integration tests
 ```
 
-## Documentation
+The key tests:
+- 50 simultaneous requests on one gateway let exactly 10 through (limit 10).
+- 50 simultaneous requests split across **two** gateways let exactly 10 through.
+- 40 requests alternating between two running gateway servers let exactly 10 through.
+- The same checks for the fixed window.
+- Circuit breaker transitions, `fail_closed` / `fail_open`, `401`, `429` headers, revoked keys.
 
-| Document | Contents |
-| --- | --- |
-| [docs/architecture.md](docs/architecture.md) | High-level design, state split, edge rules, and flow diagrams |
-| [docs/low-level-design.md](docs/low-level-design.md) | Request lifecycle, `TtlLruCache`, circuit breaker FSM, sandbox locks |
-| [docs/lua-algorithms.md](docs/lua-algorithms.md) | `token_bucket.lua`, `sliding_window.lua`, Redis `TIME`, dimension hashing |
-| [docs/data-model.md](docs/data-model.md) | PostgreSQL schema, indexes, and sandbox tables |
-| [docs/benchmarks-and-testing.md](docs/benchmarks-and-testing.md) | Unit/integration test breakdown and k6 load test details |
-| [docs/engineering-faq.md](docs/engineering-faq.md) | Distributed rate-limiting Q&A, failure tradeoffs, and scaling paths |
+## Trade-offs (what I would change in production)
+
+- Every request costs 3-5 Redis round trips for the token bucket. A Redis Lua script would do it in
+  one, and is the usual production choice. This version avoids Lua on purpose to keep the logic
+  readable and testable in TypeScript.
+- All requests of one very busy client hit one Redis key, so that key is the contention point.
+- Circuit breaker state is per gateway, not shared.
+- A policy change can take up to 5 seconds to reach all gateways (the auth/policy cache).
+- Fixed windows allow a burst of up to 2x the limit across a window boundary.
+
+## Stack
+
+TypeScript, Node.js, Express, PostgreSQL, Redis, Nginx, Docker. Tests: Vitest.

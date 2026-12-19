@@ -2,11 +2,9 @@ import { defineConfig } from "vitest/config";
 
 export default defineConfig({
   test: {
-    include: ["tests/unit/**/*.test.ts"],
-    environment: "node",
-    globals: false,
-    isolate: false,
-    fileParallelism: false,
-    testTimeout: 10_000
+    include: ["tests/**/*.test.ts"],
+    testTimeout: 20_000,
+    hookTimeout: 20_000,
+    fileParallelism: false
   }
 });
