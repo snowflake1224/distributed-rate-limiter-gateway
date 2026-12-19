@@ -3,7 +3,7 @@ import type { RedisPool } from "../redis/pool.js";
 import type { Decision, Policy } from "../types.js";
 import type { RateLimitStrategy } from "./strategy.js";
 
-const MAX_ATTEMPTS = 10;
+const MAX_ATTEMPTS = 25;
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /**

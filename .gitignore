@@ -9,6 +9,7 @@ frontend/dist/
 coverage/
 .DS_Store
 load-tests/results/
+load-tests/bench-output.txt
 .idea/
 .vscode/
 project-description/

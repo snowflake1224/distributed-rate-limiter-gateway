@@ -7,10 +7,6 @@ several gateway servers run side by side.
 client twice its allowed quota. Here the count lives in Redis, shared by all gateways, so adding a
 server adds capacity but not quota.
 
-> This is the simplified version of the project. The earlier version (Redis Lua scripts, sliding
-> window, route/policy admin API, React lab, Prometheus/Grafana) is kept on the
-> `resume-claims-v1` branch and the `resume-submitted-*` tags.
-
 ## How a request flows
 
 ```
@@ -56,7 +52,7 @@ Time comes from Redis (`TIME`), so all gateways agree on the clock.
 ## Run it
 
 ```bash
-docker compose up -d --build          # nginx on :8080, 2 gateways, Postgres, Redis, mock upstream
+docker compose up -d --build          # nginx on :8080 (2 gateways) and :8081 (1 gateway), Postgres, Redis, mock upstream
 
 curl -H "X-API-Key: demo-bucket-key" http://localhost:8080/echo     # token bucket: 10 burst, 5/s
 curl -H "X-API-Key: demo-window-key" http://localhost:8080/echo     # fixed window: 20 per 10 s
@@ -79,6 +75,44 @@ The key tests:
 - 40 requests alternating between two running gateway servers let exactly 10 through.
 - The same checks for the fixed window.
 - Circuit breaker transitions, `fail_closed` / `fail_open`, `401`, `429` headers, revoked keys.
+
+## Measured numbers
+
+Load test with [k6](https://k6.io) (`load-tests/bench.mjs`), 19 Dec 2026, on one laptop
+(Intel i5-12500H, 16 GB RAM, Windows 11, Docker Desktop). Everything (k6, Nginx, gateways,
+Redis, Postgres, mock upstream) ran on the same machine, so these are relative numbers, not a
+capacity claim. Both setups go through the same Nginx; the only difference is how many
+gateways sit behind it.
+
+**Is the limit still exact under load?** Clients send as fast as they can for 20 s and we count
+how many requests were allowed:
+
+| Algorithm | Limit | Expected | 1 gateway | 2 gateways |
+|---|---|---|---|---|
+| Token bucket | 100 burst, refill 10/s | about 300 | 300, 300 | 299, 300 |
+| Fixed window | 100 per 5 s | 400 (500 if a 5th window starts) | 400, 400 | 400, 400 |
+
+A second gateway does not double the quota; the shared Redis state keeps it exact.
+
+**Throughput** (limits set high so every request is proxied to the upstream; median of 3 runs, 15 s, 64 virtual users):
+
+| Test | 1 gateway | 2 gateways | Errors |
+|---|---|---|---|
+| Token bucket, 20 clients | 620 req/s, p95 251 ms | 726 req/s, p95 202 ms | 0 |
+| Fixed window, 20 clients | 739 req/s, p95 118 ms | 837 req/s, p95 131 ms | 0 |
+| Token bucket, 1 hot client (one Redis key) | 405 req/s, p95 230 ms | 429 req/s, p95 267 ms | 0 |
+
+What the numbers show:
+- The fixed window is about 15-20% faster than the token bucket: one Redis round trip per
+  request instead of 4 (WATCH, TIME, HMGET, MULTI/EXEC).
+- A second gateway adds 13-17% here, not 2x, because every container shares one laptop's CPUs
+  with k6 itself. On separate machines the gateways would scale further; Redis becomes the limit.
+- One hot client gains least from a second gateway (+6%): both gateways compete for the same Redis key
+  and some WATCH transactions have to retry.
+- An earlier run without Nginx connection reuse (`keepalive`) made 2 gateways *slower* than 1,
+  because Nginx opened a new TCP connection for every request.
+
+Run it yourself: `docker compose up -d --build`, then `node load-tests/bench.mjs` (needs k6).
 
 ## Trade-offs (what I would change in production)
 
