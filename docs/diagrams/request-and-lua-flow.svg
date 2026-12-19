@@ -1,116 +1,77 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 560" role="img" aria-labelledby="f-t f-d">
-  <title id="f-t">Gateway Request Decision &amp; Circuit Breaker Lifecycle</title>
-  <desc>Exact hot-path execution flow in handleGateway, evaluateRateLimit, and CircuitBreaker.</desc>
-  <defs>
-    <style>
-      .bg { fill: #0a0f1a; }
-      .panel { fill: #0f172a; stroke: #1e293b; stroke-width: 1.5; rx: 14; }
-      .n { fill: #111927; stroke: #334155; stroke-width: 1.5; rx: 10; }
-      .n-sky { fill: #0f1b2d; stroke: #38bdf8; stroke-width: 1.75; rx: 10; }
-      .n-ok { fill: #0d211b; stroke: #10b981; stroke-width: 1.75; rx: 10; }
-      .n-warn { fill: #221a0c; stroke: #f59e0b; stroke-width: 1.75; rx: 10; }
-      .n-bad { fill: #251018; stroke: #f43f5e; stroke-width: 1.75; rx: 10; }
-      .h1 { font: 700 17px 'Inter', system-ui, sans-serif; fill: #f8fafc; }
-      .sub { font: 500 12px 'Inter', system-ui, sans-serif; fill: #94a3b8; }
-      .t { font: 700 12.5px ui-monospace, SFMono-Regular, Menlo, monospace; fill: #f8fafc; }
-      .b { font: 500 11px 'Inter', system-ui, sans-serif; fill: #cbd5e1; }
-      .arr { stroke: #64748b; stroke-width: 1.75; fill: none; marker-end: url(#m1); }
-      .arr-ok { stroke: #10b981; stroke-width: 1.75; fill: none; marker-end: url(#m-ok1); }
-      .arr-bad { stroke: #f43f5e; stroke-width: 1.75; fill: none; marker-end: url(#m-bad1); }
-      .lbl { font: 600 10.5px 'Inter', system-ui, sans-serif; fill: #94a3b8; }
-    </style>
-    <marker id="m1" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 1 L10 5 L0 9 z" fill="#64748b"/></marker>
-    <marker id="m-ok1" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 1 L10 5 L0 9 z" fill="#10b981"/></marker>
-    <marker id="m-bad1" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 1 L10 5 L0 9 z" fill="#f43f5e"/></marker>
-  </defs>
-
-  <rect width="1120" height="560" class="bg"/>
-  <text x="32" y="38" class="h1">Gateway Request Hot Path &amp; Circuit Breaker State Machine</text>
-  <text x="32" y="58" class="sub">handleGateway (src/api/gateway.ts) &#183; evaluateRateLimit (src/ratelimit/engine.ts) &#183; CircuitBreaker (src/circuitbreaker/breaker.ts)</text>
-
-  <!-- Hot path -->
-  <rect x="32" y="80" width="1056" height="260" class="panel"/>
-  <text x="52" y="106" class="b" style="font-weight:700;fill:#e2e8f0">1. Request Hot Path</text>
-
-  <rect x="52" y="128" width="165" height="72" class="n"/>
-  <text x="68" y="152" class="t">1. API Key Auth</text>
-  <text x="68" y="170" class="b">SHA-256 + 5s LRU</text>
-  <text x="68" y="186" class="lbl">Miss -&gt; Postgres</text>
-
-  <rect x="257" y="128" width="185" height="72" class="n"/>
-  <text x="273" y="152" class="t">2. Policy &amp; Route</text>
-  <text x="273" y="170" class="b">resolveRouteConfig</text>
-  <text x="273" y="186" class="lbl">buildRateLimitKey(dims)</text>
-
-  <rect x="482" y="128" width="210" height="72" class="n-sky"/>
-  <text x="498" y="152" class="t">3. Redis Lua Decision</text>
-  <text x="498" y="170" class="b">tokenBucket / slidingWindow</text>
-  <text x="498" y="186" class="lbl">Redis TIME &#183; 200ms timeout</text>
-
-  <rect x="732" y="128" width="165" height="72" class="n-warn"/>
-  <text x="748" y="152" class="t">4. Circuit Breaker</text>
-  <text x="748" y="170" class="b">canPass() check</text>
-  <text x="748" y="186" class="lbl">Per-upstream instance</text>
-
-  <rect x="937" y="128" width="130" height="72" class="n-ok"/>
-  <text x="953" y="152" class="t">5. Upstream</text>
-  <text x="953" y="170" class="b">HTTP proxy</text>
-  <text x="953" y="186" class="lbl">RateLimit-* hdrs</text>
-
-  <rect x="52" y="252" width="165" height="58" class="n-bad"/>
-  <text x="74" y="276" class="t">401 Unauthorized</text>
-  <text x="74" y="294" class="b">Invalid/revoked key</text>
-
-  <rect x="257" y="252" width="185" height="58" class="n-bad"/>
-  <text x="285" y="276" class="t">404 / 503 PG Err</text>
-  <text x="285" y="294" class="b">No route / DB down</text>
-
-  <rect x="482" y="252" width="210" height="58" class="n-bad"/>
-  <text x="500" y="276" class="t">429 Quota | 503 Down</text>
-  <text x="500" y="294" class="b">Retry-After | fail_closed</text>
-
-  <rect x="732" y="252" width="165" height="58" class="n-bad"/>
-  <text x="752" y="276" class="t">503 Circuit Open</text>
-  <text x="752" y="294" class="b">Fail-fast w/o upstream</text>
-
-  <path d="M 217 164 L 254 164" class="arr-ok"/>
-  <path d="M 442 164 L 479 164" class="arr-ok"/>
-  <path d="M 692 164 L 729 164" class="arr-ok"/>
-  <path d="M 897 164 L 934 164" class="arr-ok"/>
-
-  <path d="M 134 200 L 134 249" class="arr-bad"/>
-  <path d="M 349 200 L 349 249" class="arr-bad"/>
-  <path d="M 587 200 L 587 249" class="arr-bad"/>
-  <path d="M 814 200 L 814 249" class="arr-bad"/>
-
-  <!-- Circuit Breaker FSM -->
-  <rect x="32" y="362" width="1056" height="168" class="panel"/>
-  <text x="52" y="388" class="b" style="font-weight:700;fill:#e2e8f0">2. Per-Instance CircuitBreaker State Machine</text>
-
-  <rect x="62" y="424" width="245" height="72" class="n-ok"/>
-  <text x="82" y="450" class="t">closed (metric = 0)</text>
-  <text x="82" y="470" class="b">All requests pass; failure count resets</text>
-  <text x="82" y="486" class="b">on 2xx/4xx response.</text>
-
-  <rect x="435" y="424" width="245" height="72" class="n-bad"/>
-  <text x="455" y="450" class="t">open (metric = 2)</text>
-  <text x="455" y="470" class="b">Fails fast with 503 until</text>
-  <text x="455" y="486" class="b">Date.now() - openedAt &gt;= recoveryMs.</text>
-
-  <rect x="808" y="424" width="250" height="72" class="n-warn"/>
-  <text x="828" y="450" class="t">half_open (metric = 1)</text>
-  <text x="828" y="470" class="b">Allows up to halfOpenMaxProbes;</text>
-  <text x="828" y="486" class="b">success -&gt; closed | failure -&gt; re-open.</text>
-
-  <path d="M 307 450 L 432 450" class="arr-bad"/>
-  <text x="315" y="442" class="lbl">failures &gt;= threshold</text>
-
-  <path d="M 680 450 L 805 450" class="arr"/>
-  <text x="695" y="442" class="lbl">recoveryMs elapsed</text>
-
-  <path d="M 808 480 L 683 480" class="arr-bad"/>
-  <text x="695" y="497" class="lbl">probe failed -&gt; trip()</text>
-
-  <path d="M 933 424 L 933 398 L 184 398 L 184 421" class="arr-ok"/>
-  <text x="470" y="392" class="lbl" style="fill:#10b981">probe succeeded -&gt; recordSuccess()</text>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1236 462" role="img" aria-label="Gateway request hot path" font-family="'Inter','Segoe UI',system-ui,sans-serif">
+<defs><symbol id="i-terminal" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M7.5 9.5l3 2.5-3 2.5"/><path d="M12.5 15h4.5"/></g></symbol><symbol id="i-globe" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3c3.2 3.4 3.2 14.6 0 18"/><path d="M12 3c-3.2 3.4-3.2 14.6 0 18"/></g></symbol><symbol id="i-gauge" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 17.5a8.5 8.5 0 1 1 16 0"/><path d="M12 17.5l4-5.5"/><circle cx="12" cy="17.5" r="1.3"/></g></symbol><symbol id="i-flow" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="5" r="2.5"/><circle cx="5" cy="19" r="2.5"/><circle cx="19" cy="19" r="2.5"/><path d="M12 7.5v4.5"/><path d="M12 12l-6 5"/><path d="M12 12l6 5"/></g></symbol><symbol id="i-layers" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l9 5-9 5-9-5z"/><path d="M3 12.5l9 5 9-5"/><path d="M3 16.5l9 5 9-5"/></g></symbol><symbol id="i-chip" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="6" width="12" height="12" rx="2.5"/><rect x="9.5" y="9.5" width="5" height="5" rx="1"/><path d="M9 2.5v3.5M15 2.5v3.5M9 18v3.5M15 18v3.5M2.5 9h3.5M2.5 15h3.5M18 9h3.5M18 15h3.5"/></g></symbol><symbol id="i-shield" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 3v5.5c0 5-3.4 8.3-8 9.5-4.6-1.2-8-4.5-8-9.5V6z"/><path d="M8.5 12l2.5 2.5 4.5-5"/></g></symbol><symbol id="i-search" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21"/></g></symbol><symbol id="i-toolbox" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="8" width="18" height="12" rx="2.5"/><path d="M9 8V6.2A1.2 1.2 0 0 1 10.2 5h3.6A1.2 1.2 0 0 1 15 6.2V8"/><path d="M3 13.5h18"/><path d="M10.5 13.5v2h3v-2"/></g></symbol><symbol id="i-cube" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2.5l8.5 4.8v9.4L12 21.5l-8.5-4.8V7.3z"/><path d="M12 12l8.5-4.7"/><path d="M12 12v9.5"/><path d="M12 12L3.5 7.3"/></g></symbol><symbol id="i-database" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5.5" rx="8" ry="3"/><path d="M4 5.5v13c0 1.7 3.6 3 8 3s8-1.3 8-3v-13"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></g></symbol><symbol id="i-pulse" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 12h4.2l2.8-7.5 4.8 15 2.7-7.5h4.5"/></g></symbol><symbol id="i-monitor" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></g></symbol><symbol id="i-network" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="5" rx="1.2"/><rect x="2.5" y="16" width="6" height="5" rx="1.2"/><rect x="15.5" y="16" width="6" height="5" rx="1.2"/><path d="M12 8v4M5.5 16v-4h13v4"/></g></symbol><symbol id="i-server" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/></g></symbol><symbol id="i-bolt" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2.5L4.5 14h6.5l-1 7.5L19.5 10H13z"/></g></symbol><symbol id="i-queue" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="4" rx="1.5"/><rect x="3" y="10" width="18" height="4" rx="1.5"/><rect x="3" y="16" width="11" height="4" rx="1.5"/><path d="M17 18h4m-2-2l2 2-2 2"/></g></symbol><symbol id="i-lock" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="10" rx="2.2"/><path d="M8 11V7.5a4 4 0 0 1 8 0V11"/></g></symbol><symbol id="i-clock" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5.2l3.2 2"/></g></symbol><symbol id="i-mail" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2.2"/><path d="M3.5 7.5L12 13l8.5-5.5"/></g></symbol><symbol id="i-link" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M10 14a4.2 4.2 0 0 0 6 0l3-3a4.2 4.2 0 0 0-6-6l-1 1"/><path d="M14 10a4.2 4.2 0 0 0-6 0l-3 3a4.2 4.2 0 0 0 6 6l1-1"/></g></symbol><symbol id="i-archive" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="4.5" rx="1.2"/><path d="M5 8.5V19a1.5 1.5 0 0 0 1.5 1.5h11A1.5 1.5 0 0 0 19 19V8.5"/><path d="M10 13h4"/></g></symbol><symbol id="i-refresh" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-2.2 6.2"/><path d="M20.5 4v6.5H14"/></g></symbol><symbol id="i-alert" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.5l9.5 16.5h-19z"/><path d="M12 10v4.5M12 17.5h.01"/></g></symbol><symbol id="i-card" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="5" width="19" height="14" rx="2.2"/><path d="M2.5 10h19M6.5 15h4"/></g></symbol><symbol id="i-sparkles" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M11 3l1.9 5.1L18 10l-5.1 1.9L11 17l-1.9-5.1L4 10l5.1-1.9z"/><path d="M18.5 15.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z"/></g></symbol><symbol id="i-file" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h8l5 5v13H6z"/><path d="M14 3v5h5M9 13h7M9 17h5"/></g></symbol><symbol id="i-folder" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6.5A2 2 0 0 1 5 4.5h4l2 2h8a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></g></symbol><symbol id="i-key" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M16 7l3 3M14 9l2 2"/></g></symbol><symbol id="i-branch" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="5" r="2.2"/><circle cx="6" cy="19" r="2.2"/><circle cx="18" cy="8" r="2.2"/><path d="M6 7.2v9.6M18 10.2c0 5-9 3-12 6.6"/></g></symbol><symbol id="i-flag" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 21V4M5 4h12l-2.5 4L17 12H5"/></g></symbol><symbol id="i-hash" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 9h14M5 15h14M10 4L8 20M16 4l-2 16"/></g></symbol><symbol id="i-sliders" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></g></symbol><symbol id="i-check" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M8 12.5l2.8 2.8 5.2-5.6"/></g></symbol><symbol id="i-cross" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9 9l6 6M15 9l-6 6"/></g></symbol><symbol id="i-play" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M10 8l6 4-6 4z"/></g></symbol><symbol id="i-bars" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 20v-9M12 20V4M19 20v-6"/></g></symbol><symbol id="i-eye" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></g></symbol><symbol id="i-code" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8l-5 4 5 4M16 8l5 4-5 4M14 5l-4 14"/></g></symbol><symbol id="i-wave" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h.01M6 9v6M9 5v14M12 8v8M15 3v18M18 8v8M21 11v2"/></g></symbol><symbol id="i-video" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="13" height="12" rx="2.2"/><path d="M16 10.5l5-3v9l-5-3z"/></g></symbol><symbol id="i-filter" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5h18l-7 8.2V20l-4 1.8v-8.6z"/></g></symbol><symbol id="i-scale" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v18M6 21h12M5 7h14"/><path d="M5 7l-3 7a3 3 0 0 0 6 0zM19 7l-3 7a3 3 0 0 0 6 0z"/></g></symbol><symbol id="i-bell" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 16v-5a6 6 0 0 1 12 0v5l2 2H4z"/><path d="M10 21h4"/></g></symbol><symbol id="i-tag" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12.5V3.5h9l9 9-9 9z"/><circle cx="7.5" cy="8" r="1.3"/></g></symbol><symbol id="i-upload" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4M7 9l5-5 5 5M4 20h16"/></g></symbol><symbol id="i-user" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.4 3.6-7 8-7s8 2.6 8 7"/></g></symbol><symbol id="i-cloud" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M7 18.5a4.5 4.5 0 0 1-.6-8.96A6 6 0 0 1 18 8.5a4.5 4.5 0 0 1-.5 10z"/></g></symbol><symbol id="i-table" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2.2"/><path d="M3 10h18M3 15h18M9 5v14"/></g></symbol><symbol id="i-gear" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M18.7 5.3l-2.1 2.1M7.4 16.6l-2.1 2.1"/></g></symbol><symbol id="i-dice" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="3.5"/><path d="M8.5 8.5h.01M15.5 15.5h.01M12 12h.01"/></g></symbol><symbol id="i-target" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r=".8"/></g></symbol><symbol id="i-list" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6h12M9 12h12M9 18h12"/><path d="M3.5 6h.01M3.5 12h.01M3.5 18h.01"/></g></symbol><symbol id="i-route" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="18" r="2.2"/><circle cx="18" cy="6" r="2.2"/><path d="M6 15.8V9a3 3 0 0 1 3-3h6.8M18 8.2V15a3 3 0 0 1-3 3H8.2"/></g></symbol><symbol id="i-history" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 12a8.5 8.5 0 1 0 2.5-6"/><path d="M3 4.5V9h4.5M12 7.5V12l3 2"/></g></symbol><symbol id="i-question" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.6 2.2c-.8.5-1.1 1-1.1 1.8M12 17h.01"/></g></symbol><symbol id="i-calc" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="3" width="14" height="18" rx="2.2"/><path d="M8.5 7.5h7M8.5 12h.01M12 12h.01M15.5 12h.01M8.5 16h.01M12 16h.01M15.5 16h.01"/></g></symbol><symbol id="i-brain" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4a3 3 0 0 0-3 3 3 3 0 0 0-2 5 3 3 0 0 0 2 5 3 3 0 0 0 6 1V5a3 3 0 0 0-3-1z"/><path d="M15 4a3 3 0 0 1 3 3 3 3 0 0 1 2 5 3 3 0 0 1-2 5 3 3 0 0 1-6 1V5a3 3 0 0 1 3-1z"/></g></symbol><symbol id="i-box" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8l9-5 9 5v9l-9 5-9-5z"/><path d="M3 8l9 5 9-5M12 13v9"/></g></symbol><symbol id="i-send" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 3L10.5 13.5M21 3l-6.5 18-4-8-8-4z"/></g></symbol><symbol id="i-database2" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5.5" rx="8" ry="3"/><path d="M4 5.5v13c0 1.7 3.6 3 8 3s8-1.3 8-3v-13M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></g></symbol><marker id="ar-flow" viewBox="0 0 10 10" refX="8.6" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M1 1.2L9 5 1 8.8z" fill="#64748b"/></marker><marker id="ar-async" viewBox="0 0 10 10" refX="8.6" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M1 1.2L9 5 1 8.8z" fill="#64748b"/></marker><marker id="ar-yes" viewBox="0 0 10 10" refX="8.6" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M1 1.2L9 5 1 8.8z" fill="#16a34a"/></marker><marker id="ar-no" viewBox="0 0 10 10" refX="8.6" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M1 1.2L9 5 1 8.8z" fill="#dc2626"/></marker><marker id="ar-fail" viewBox="0 0 10 10" refX="8.6" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M1 1.2L9 5 1 8.8z" fill="#dc2626"/></marker><filter id="sh" x="-10%" y="-10%" width="120%" height="130%"><feDropShadow dx="0" dy="1.5" stdDeviation="2" flood-color="#0f172a" flood-opacity="0.10"/></filter></defs>
+<rect width="1236" height="462" fill="#ffffff"/>
+<path d="M162.0 234.0 L211.0 234.0" fill="none" stroke="#64748b" stroke-width="1.9" stroke-linecap="round" marker-end="url(#ar-flow)"/>
+<path d="M337.0 234.0 L383.0 234.0" fill="none" stroke="#16a34a" stroke-width="1.9" stroke-linecap="round" marker-end="url(#ar-yes)"/>
+<path d="M274.0 284.0 L274.0 351.0" fill="none" stroke="#dc2626" stroke-width="1.9" stroke-linecap="round" marker-end="url(#ar-no)"/>
+<path d="M509.0 234.0 L555.0 234.0" fill="none" stroke="#16a34a" stroke-width="1.9" stroke-linecap="round" marker-end="url(#ar-yes)"/>
+<path d="M446.0 284.0 L446.0 351.0" fill="none" stroke="#dc2626" stroke-width="1.9" stroke-linecap="round" marker-end="url(#ar-no)"/>
+<path d="M681.0 234.0 L727.0 234.0" fill="none" stroke="#16a34a" stroke-width="1.9" stroke-linecap="round" marker-end="url(#ar-yes)"/>
+<path d="M618.0 284.0 L618.0 351.0" fill="none" stroke="#dc2626" stroke-width="1.9" stroke-linecap="round" marker-end="url(#ar-no)"/>
+<path d="M618.0 184.0 L618.0 144.0" fill="none" stroke="#dc2626" stroke-width="1.9" stroke-linecap="round" stroke-dasharray="6 5" marker-end="url(#ar-fail)"/>
+<path d="M555.0 94.0 L506.0 94.0" fill="none" stroke="#dc2626" stroke-width="1.9" stroke-linecap="round" marker-end="url(#ar-no)"/>
+<path d="M681.0 94.0 L778.0 94.0 Q790.0 94.0 790.0 106.0 L790.0 184.0" fill="none" stroke="#16a34a" stroke-width="1.9" stroke-linecap="round" marker-end="url(#ar-yes)"/>
+<path d="M853.0 234.0 L902.0 234.0" fill="none" stroke="#16a34a" stroke-width="1.9" stroke-linecap="round" marker-end="url(#ar-yes)"/>
+<path d="M790.0 284.0 L790.0 351.0" fill="none" stroke="#dc2626" stroke-width="1.9" stroke-linecap="round" marker-end="url(#ar-no)"/>
+<path d="M1022.0 234.0 L1074.0 234.0" fill="none" stroke="#64748b" stroke-width="1.9" stroke-linecap="round" marker-end="url(#ar-flow)"/>
+<rect x="42.0" y="211.0" width="120" height="46" rx="23.0" fill="#ffffff" stroke="#2563eb" stroke-width="1.8" filter="url(#sh)"/>
+<circle cx="65.0" cy="234.0" r="15.0" fill="#2563eb"/>
+<use href="#i-send" x="56.0" y="225.0" width="18" height="18" color="#ffffff"/>
+<text x="90.0" y="238.5" font-size="12.5" font-weight="600" fill="#1e293b">Request</text>
+<polygon points="211.0,234.0 274.0,184.0 337.0,234.0 274.0,284.0" fill="#ffffff" stroke="#475569" stroke-opacity="0.8" stroke-width="1.8" stroke-linejoin="round" filter="url(#sh)"/>
+<text x="274.0" y="232.0" font-size="11.5" font-weight="600" fill="#1e293b" text-anchor="middle">API key</text>
+<text x="274.0" y="246.0" font-size="11.5" font-weight="600" fill="#1e293b" text-anchor="middle">valid?</text>
+<rect x="214.0" y="351.0" width="120" height="46" rx="23.0" fill="#ffffff" stroke="#dc2626" stroke-width="1.8" filter="url(#sh)"/>
+<circle cx="237.0" cy="374.0" r="15.0" fill="#dc2626"/>
+<use href="#i-cross" x="228.0" y="365.0" width="18" height="18" color="#ffffff"/>
+<text x="262.0" y="378.5" font-size="12.5" font-weight="600" fill="#1e293b">401</text>
+<polygon points="383.0,234.0 446.0,184.0 509.0,234.0 446.0,284.0" fill="#ffffff" stroke="#475569" stroke-opacity="0.8" stroke-width="1.8" stroke-linejoin="round" filter="url(#sh)"/>
+<text x="446.0" y="232.0" font-size="11.5" font-weight="600" fill="#1e293b" text-anchor="middle">Route</text>
+<text x="446.0" y="246.0" font-size="11.5" font-weight="600" fill="#1e293b" text-anchor="middle">matched?</text>
+<rect x="386.0" y="351.0" width="120" height="46" rx="23.0" fill="#ffffff" stroke="#dc2626" stroke-width="1.8" filter="url(#sh)"/>
+<circle cx="409.0" cy="374.0" r="15.0" fill="#dc2626"/>
+<use href="#i-cross" x="400.0" y="365.0" width="18" height="18" color="#ffffff"/>
+<text x="434.0" y="378.5" font-size="12.5" font-weight="600" fill="#1e293b">404</text>
+<polygon points="555.0,234.0 618.0,184.0 681.0,234.0 618.0,284.0" fill="#ffffff" stroke="#475569" stroke-opacity="0.8" stroke-width="1.8" stroke-linejoin="round" filter="url(#sh)"/>
+<text x="618.0" y="232.0" font-size="11.5" font-weight="600" fill="#1e293b" text-anchor="middle">Within</text>
+<text x="618.0" y="246.0" font-size="11.5" font-weight="600" fill="#1e293b" text-anchor="middle">limit?</text>
+<rect x="558.0" y="351.0" width="120" height="46" rx="23.0" fill="#ffffff" stroke="#d97706" stroke-width="1.8" filter="url(#sh)"/>
+<circle cx="581.0" cy="374.0" r="15.0" fill="#d97706"/>
+<use href="#i-clock" x="572.0" y="365.0" width="18" height="18" color="#ffffff"/>
+<text x="606.0" y="378.5" font-size="12.5" font-weight="600" fill="#1e293b">429</text>
+<polygon points="555.0,94.0 618.0,44.0 681.0,94.0 618.0,144.0" fill="#ffffff" stroke="#475569" stroke-opacity="0.8" stroke-width="1.8" stroke-linejoin="round" filter="url(#sh)"/>
+<text x="618.0" y="92.0" font-size="11.5" font-weight="600" fill="#1e293b" text-anchor="middle">Redis</text>
+<text x="618.0" y="106.0" font-size="11.5" font-weight="600" fill="#1e293b" text-anchor="middle">fail mode?</text>
+<rect x="386.0" y="71.0" width="120" height="46" rx="23.0" fill="#ffffff" stroke="#dc2626" stroke-width="1.8" filter="url(#sh)"/>
+<circle cx="409.0" cy="94.0" r="15.0" fill="#dc2626"/>
+<use href="#i-lock" x="400.0" y="85.0" width="18" height="18" color="#ffffff"/>
+<text x="434.0" y="98.5" font-size="12.5" font-weight="600" fill="#1e293b">503</text>
+<polygon points="727.0,234.0 790.0,184.0 853.0,234.0 790.0,284.0" fill="#ffffff" stroke="#475569" stroke-opacity="0.8" stroke-width="1.8" stroke-linejoin="round" filter="url(#sh)"/>
+<text x="790.0" y="232.0" font-size="11.5" font-weight="600" fill="#1e293b" text-anchor="middle">Circuit</text>
+<text x="790.0" y="246.0" font-size="11.5" font-weight="600" fill="#1e293b" text-anchor="middle">closed?</text>
+<rect x="730.0" y="351.0" width="120" height="46" rx="23.0" fill="#ffffff" stroke="#dc2626" stroke-width="1.8" filter="url(#sh)"/>
+<circle cx="753.0" cy="374.0" r="15.0" fill="#dc2626"/>
+<use href="#i-cross" x="744.0" y="365.0" width="18" height="18" color="#ffffff"/>
+<text x="778.0" y="378.5" font-size="12.5" font-weight="600" fill="#1e293b">503</text>
+<rect x="902.0" y="188.0" width="120" height="92" rx="16" fill="#ffffff" stroke="#db2777" stroke-opacity="0.55" stroke-width="1.6" stroke-dasharray="6 4" filter="url(#sh)"/>
+<rect x="942.0" y="197.0" width="40" height="40" rx="12" fill="#db2777" fill-opacity="0.14"/>
+<use href="#i-send" x="950.0" y="205.0" width="24" height="24" color="#db2777"/>
+<text x="962.0" y="254.0" font-size="12.5" font-weight="600" fill="#1e293b" text-anchor="middle">Proxy</text>
+<text x="962.0" y="268.5" font-size="12.5" font-weight="600" fill="#1e293b" text-anchor="middle">upstream</text>
+<rect x="1074.0" y="188.0" width="120" height="92" rx="16" fill="#ffffff" stroke="#7c3aed" stroke-opacity="0.55" stroke-width="1.6" filter="url(#sh)"/>
+<rect x="1114.0" y="197.0" width="40" height="40" rx="12" fill="#7c3aed" fill-opacity="0.14"/>
+<use href="#i-history" x="1122.0" y="205.0" width="24" height="24" color="#7c3aed"/>
+<text x="1134.0" y="254.0" font-size="12.5" font-weight="600" fill="#1e293b" text-anchor="middle">Record</text>
+<text x="1134.0" y="268.5" font-size="12.5" font-weight="600" fill="#1e293b" text-anchor="middle">result</text>
+<rect x="343.4" y="225.0" width="33.2" height="18" rx="9" fill="#ffffff" stroke="#16a34a" stroke-width="1.3"/><text x="360.0" y="237.8" font-size="10.5" font-weight="700" fill="#16a34a" text-anchor="middle">Yes</text>
+<rect x="260.6" y="308.5" width="26.8" height="18" rx="9" fill="#ffffff" stroke="#dc2626" stroke-width="1.3"/><text x="274.0" y="321.3" font-size="10.5" font-weight="700" fill="#dc2626" text-anchor="middle">No</text>
+<rect x="515.4" y="225.0" width="33.2" height="18" rx="9" fill="#ffffff" stroke="#16a34a" stroke-width="1.3"/><text x="532.0" y="237.8" font-size="10.5" font-weight="700" fill="#16a34a" text-anchor="middle">Yes</text>
+<rect x="432.6" y="308.5" width="26.8" height="18" rx="9" fill="#ffffff" stroke="#dc2626" stroke-width="1.3"/><text x="446.0" y="321.3" font-size="10.5" font-weight="700" fill="#dc2626" text-anchor="middle">No</text>
+<rect x="687.4" y="225.0" width="33.2" height="18" rx="9" fill="#ffffff" stroke="#16a34a" stroke-width="1.3"/><text x="704.0" y="237.8" font-size="10.5" font-weight="700" fill="#16a34a" text-anchor="middle">Yes</text>
+<rect x="604.6" y="308.5" width="26.8" height="18" rx="9" fill="#ffffff" stroke="#dc2626" stroke-width="1.3"/><text x="618.0" y="321.3" font-size="10.5" font-weight="700" fill="#dc2626" text-anchor="middle">No</text>
+<rect x="575.8" y="155.0" width="84.4" height="18" rx="9" fill="#ffffff" stroke="#dc2626" stroke-width="1.3"/><text x="618.0" y="167.8" font-size="10.5" font-weight="700" fill="#dc2626" text-anchor="middle">Redis error</text>
+<rect x="504.3" y="85.0" width="52.4" height="18" rx="9" fill="#ffffff" stroke="#dc2626" stroke-width="1.3"/><text x="530.5" y="97.8" font-size="10.5" font-weight="700" fill="#dc2626" text-anchor="middle">closed</text>
+<rect x="710.2" y="85.0" width="39.6" height="18" rx="9" fill="#ffffff" stroke="#16a34a" stroke-width="1.3"/><text x="730.0" y="97.8" font-size="10.5" font-weight="700" fill="#16a34a" text-anchor="middle">open</text>
+<rect x="860.9" y="225.0" width="33.2" height="18" rx="9" fill="#ffffff" stroke="#16a34a" stroke-width="1.3"/><text x="877.5" y="237.8" font-size="10.5" font-weight="700" fill="#16a34a" text-anchor="middle">Yes</text>
+<rect x="776.6" y="308.5" width="26.8" height="18" rx="9" fill="#ffffff" stroke="#dc2626" stroke-width="1.3"/><text x="790.0" y="321.3" font-size="10.5" font-weight="700" fill="#dc2626" text-anchor="middle">No</text>
 </svg>

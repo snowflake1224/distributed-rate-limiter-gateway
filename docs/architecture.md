@@ -21,6 +21,19 @@ Enforce **globally shared multi-tenant rate limits** across horizontally scaled,
 
 ![Gateway Request Hot Path & Circuit Breaker](diagrams/request-and-lua-flow.svg)
 
+> **How to read it:** green arrows = yes or success, red = no or failure, grey = neutral branch. Rounded pills are start or end states; diamonds are decisions.
+
+**Request hot path**
+
+1. A request arrives with `X-API-Key`. An invalid, revoked or expired key returns `401`.
+2. A request that matches no route returns `404`.
+3. The gateway builds the limit key `rl:algo:tenant:policy:vN:sha256(dims)` and calls Redis Lua `EVALSHA` with a 200 ms timeout.
+4. On a Redis error or timeout, `policy.failMode` decides: `fail_closed` (default) returns `503`; `fail_open` allows the request with `remaining = -1`.
+5. If the limit is exceeded, the gateway returns `429` with `RateLimit-*` and `Retry-After` headers.
+6. The per-instance circuit breaker returns `503` when `open` (before `recoveryMs`) or when the `half_open` probe slot is taken; otherwise the request is proxied upstream with `timeoutMs`.
+7. A `2xx`-`4xx` response calls `recordSuccess()` and closes the breaker; a `5xx`, network error or timeout calls `recordFailure()` and opens it once failures reach the threshold.
+
+
 1. **PostgreSQL never increments a request counter**, and **Redis never holds durable configuration**. Splitting policy configuration (relational, infrequently mutated, safely cached for up to `5 s`) from rate-limit counters (atomic Redis state) prevents database lock contention on the hot path.
 2. **Version-scoped Redis keys (`vN`):** Every policy update bumps `policies.version`. Because Redis keys include `:v${policy.version}:`, edited quotas take effect immediately on cache refresh without flushing stale counters.
 3. **Fail-Closed by Default:** If Redis times out (`200 ms`) or disconnects, `evaluateRateLimit` defaults to `fail_closed` (`503 Service Unavailable`) rather than silently letting unthrottled traffic overwhelm upstreams. Routes can opt into `fail_open`.

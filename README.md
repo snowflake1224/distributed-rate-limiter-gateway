@@ -4,6 +4,19 @@
 
 ![Distributed Rate Limiter & API Gateway Architecture](docs/diagrams/architecture.svg)
 
+> **Colour key:** blue = client or entry point · violet = service or compute · green = database · orange = cache, queue or stream · red = security, policy or failure · cyan = observability · pink dashed = external or third-party · amber = data. Solid arrows are synchronous calls, dashed arrows are async or telemetry, and the numbers follow the main data flow.
+
+**Data flow**
+
+1. The client sends a request with `X-API-Key` (and optionally `x-user-id`).
+2. Nginx (`least_conn`, blocks `/admin` and `/metrics`) forwards it to one of two stateless gateways.
+3. On a cache miss the gateway reads tenants, keys, policies and routes from PostgreSQL (cached for 5 s in `TtlLruCache`); sandbox provisioning uses `pg_advisory_xact_lock`.
+4. The gateway runs an atomic Redis Lua script (`EVALSHA`, Redis `TIME`); on timeout or error it fails closed with `503` by default.
+5. Allowed requests are proxied to the upstream through a per-instance circuit breaker (`closed`, `open`, `half_open`).
+
+Prometheus scrapes `/metrics` on each gateway (dashed); Grafana reads from Prometheus.
+
+
 ## Key Engineering Highlights
 
 - **Atomic Shared State:** Single-RTT Lua `EVALSHA` scripts compute refills or prune ZSET timestamps under Redis's single clock (`TIME`), eliminating check-then-act races between instances.
