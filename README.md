@@ -71,7 +71,7 @@ npm test                              # 11 unit + 19 integration tests
 
 The key tests:
 - 50 simultaneous requests on one gateway let exactly 10 through (limit 10).
-- 50 simultaneous requests split across **two** gateways let exactly 10 through.
+- 50 simultaneous requests split across two independent limiter instances (separate Redis connection pools, sharing only Redis) let exactly 10 through.
 - 40 requests alternating between two running gateway servers let exactly 10 through.
 - The same checks for the fixed window.
 - Circuit breaker transitions, `fail_closed` / `fail_open`, `401`, `429` headers, revoked keys.
@@ -109,8 +109,8 @@ What the numbers show:
   with k6 itself. On separate machines the gateways would scale further; Redis becomes the limit.
 - One hot client gains least from a second gateway (+6%): both gateways compete for the same Redis key
   and some WATCH transactions have to retry.
-- An earlier run without Nginx connection reuse (`keepalive`) made 2 gateways *slower* than 1,
-  because Nginx opened a new TCP connection for every request.
+- Both setups go through the same Nginx with upstream connection reuse (`keepalive`) on, so the
+  comparison isolates the number of gateways.
 
 Run it yourself: `docker compose up -d --build`, then `node load-tests/bench.mjs` (needs k6).
 

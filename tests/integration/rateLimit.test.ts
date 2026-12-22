@@ -52,7 +52,7 @@ describe("token bucket", () => {
     expect(allowedCount(results)).toBe(10);
   });
 
-  it("50 simultaneous requests split across TWO gateways let exactly 10 through", async () => {
+  it("50 simultaneous requests split across TWO independent limiter instances let exactly 10 through", async () => {
     const gateways = [new TokenBucketStrategy(poolA), new TokenBucketStrategy(poolB)];
     const policy = makePolicy({ limitCount: 10 });
     const key = `rl:${randomUUID()}`;
@@ -90,7 +90,7 @@ describe("fixed window", () => {
     expect((await strategy.check(key, policy)).allowed).toBe(true);
   });
 
-  it("50 simultaneous requests split across TWO gateways let exactly 10 through", async () => {
+  it("50 simultaneous requests split across TWO independent limiter instances let exactly 10 through", async () => {
     const gateways = [new FixedWindowStrategy(poolA), new FixedWindowStrategy(poolB)];
     const policy = makePolicy({ algorithm: "fixed_window", limitCount: 10, windowMs: 10_000 });
     const key = `rl:${randomUUID()}`;
